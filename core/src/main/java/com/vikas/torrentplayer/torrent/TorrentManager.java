@@ -154,6 +154,7 @@ public class TorrentManager {
         DownloadHandle owner;
         int scheduledFile = -2;
         int scheduledRevision = -1;
+        final Set<Integer> startupDeadlines = new LinkedHashSet<>();
         Sha1Hash hash;
         TorrentInfo info;
         int videoFileIndex = -1;
@@ -707,6 +708,9 @@ public class TorrentManager {
         io.execute(() -> {
             TorrentHandle th = session.find(hash);
             if (th != null && th.isValid()) {
+                th.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD);
+                rec.scheduledRevision = -1;
+                scheduleNextFile(th, rec);
                 try { th.setFlags(TorrentFlags.AUTO_MANAGED); }
                 catch (Throwable t) { Log.w(TAG, "setFlags failed", t); }
                 th.resume();
@@ -1233,7 +1237,7 @@ public class TorrentManager {
         io.execute(() -> {
             TorrentHandle th = session.find(hash);
             if (th == null || !th.isValid()) return;
-            th.clearPieceDeadlines();
+            clearStartupDeadlines(th, rec);
             th.prioritizeFiles(priorities);
             if (checkFiles) th.forceRecheck();
             if (enable) {
@@ -1323,8 +1327,48 @@ public class TorrentManager {
         Priority[] priorities = new Priority[files.numFiles()];
         for (int i = 0; i < priorities.length; i++) priorities[i] = !selected.contains(i) ? Priority.IGNORE
                 : i == next ? Priority.TOP_PRIORITY : Priority.DEFAULT;
-        th.clearPieceDeadlines();
+        clearStartupDeadlines(th, rec);
         th.prioritizeFiles(priorities);
+        th.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD);
+        if (next >= 0) {
+            long offset = files.fileOffset(next);
+            int first = (int) (offset / rec.info.pieceLength());
+            int last = (int) ((offset + files.fileSize(next) - 1) / rec.info.pieceLength());
+            // File priority picks the episode; the sequential range picks its start.
+            th.setSequentialRange(first, last);
+            int headPieces = (int) Math.min(64, Math.max(2, HEAD_BUFFER_BYTES / Math.max(1, rec.info.pieceLength())));
+            int end = Math.min(last, first + headPieces - 1);
+            for (int piece = first; piece <= end; piece++) {
+                if (th.havePiece(piece)) continue;
+                th.setPieceDeadline(piece, (piece - first) * 100);
+                rec.startupDeadlines.add(piece);
+            }
+        }
+    }
+
+    private static void clearStartupDeadlines(TorrentHandle th, TorrentRecord rec) {
+        // Do not erase deadlines created by the player's seek/read requests.
+        for (int piece : rec.startupDeadlines) th.resetPieceDeadline(piece);
+        rec.startupDeadlines.clear();
+    }
+
+    /** Repair ordering in-place without rechecking, deleting, or resetting progress. */
+    @MainThread
+    public boolean prioritizeBeginning(String key) {
+        DownloadHandle h = handles.get(key);
+        TorrentRecord rec = records.get(key);
+        if (h == null || rec == null || h.removing || h.selectionPending
+                || h.state.getValue() == DownloadHandle.State.FINISHED
+                || h.state.getValue() == DownloadHandle.State.ERROR) return false;
+        resume(key);
+        io.execute(() -> {
+            TorrentHandle th = session.find(rec.hash);
+            if (th == null || !th.isValid() || h.removing) return;
+            rec.scheduledRevision = -1;
+            scheduleNextFile(th, rec);
+            th.saveResumeData();
+        });
+        return true;
     }
 
     /**
@@ -2190,6 +2234,7 @@ public class TorrentManager {
                 : 0;
         final long rawSpeed = status.downloadRate();
         final long downloadedBytes = Math.max(0, status.totalWantedDone());
+        final long uploadedBytes = Math.max(0, status.allTimeUpload());
         final long totalBytes = Math.max(0, status.totalWanted());
         final int seeders = status.numSeeds();
         final int bufferPct = computeHeadBuffer(rec, th);
@@ -2203,16 +2248,19 @@ public class TorrentManager {
                 && rec.videoFilePath.exists() && rec.videoFilePath.length() > 0;
 
         main.post(() -> applyProgress(key, rec, pct, rawSpeed, seeders, bufferPct,
-                downloadedBytes, totalBytes, headReady, fileReady, missingWanted, revision));
+                downloadedBytes, totalBytes, headReady, fileReady, missingWanted, revision, uploadedBytes));
     }
 
     @MainThread
     private void applyProgress(String key, TorrentRecord rec, int pct, long rawSpeed,
                                int seeders, int bufferPct, long downloadedBytes,
                                long totalBytes, boolean headReady, boolean fileReady,
-                               int missingWanted, int revision) {
+                               int missingWanted, int revision, long uploadedBytes) {
         DownloadHandle h = handles.get(key);
         if (h == null || h.selectionPending || h.selectionRevision != revision || pendingDeletes.containsKey(key)) return;
+        if (!java.util.Objects.equals(h.uploadedBytes.getValue(), uploadedBytes)) {
+            h.uploadedBytes.setValue(uploadedBytes);
+        }
 
         // Suppress reported speed for paused / finished torrents so the UI
         // doesn't jitter with leftover stats from libtorrent's last sample.

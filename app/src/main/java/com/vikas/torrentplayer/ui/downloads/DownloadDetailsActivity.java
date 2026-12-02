@@ -72,6 +72,15 @@ public class DownloadDetailsActivity extends AppCompatActivity {
 
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem item) {
+        if (item.getItemId() == R.id.action_sequential_download) {
+            if (TorrentManager.get().prioritizeBeginning(infoHash)) {
+                TorrentDownloadService.start(this);
+                Toast.makeText(this, R.string.sequential_download_started, Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, R.string.sequential_download_unavailable, Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        }
         if (item.getItemId() == R.id.action_verify_pieces) {
             TorrentDownloadService.start(this);
             TorrentManager.get().forceRecheck(infoHash);

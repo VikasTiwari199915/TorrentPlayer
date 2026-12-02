@@ -47,6 +47,13 @@ public class TorrentSelectionTest {
             waitFor(() -> manager.handleFor(key) != null);
             TorrentHandle nativeHandle = manager.handleFor(key);
             waitFor(() -> nativeHandle.filePriority(2) == Priority.TOP_PRIORITY);
+            assertEquals(Collections.singleton(2), startupPieces(manager, key));
+            assertTrue(nativeHandle.getFlags().and_(org.libtorrent4j.TorrentFlags.SEQUENTIAL_DOWNLOAD).non_zero());
+            nativeHandle.unsetFlags(org.libtorrent4j.TorrentFlags.SEQUENTIAL_DOWNLOAD);
+            waitFor(() -> !nativeHandle.getFlags().and_(org.libtorrent4j.TorrentFlags.SEQUENTIAL_DOWNLOAD).non_zero());
+            onMain(() -> assertTrue(manager.prioritizeBeginning(key)));
+            waitFor(() -> nativeHandle.getFlags().and_(org.libtorrent4j.TorrentFlags.SEQUENTIAL_DOWNLOAD).non_zero());
+            assertFalse(nativeHandle.havePiece(2));
             DownloadHandle h = download.get();
             try (androidx.test.core.app.ActivityScenario<com.vikas.torrentplayer.ui.downloads.DownloadDetailsActivity> screen =
                          androidx.test.core.app.ActivityScenario.launch(new android.content.Intent(context,
@@ -72,6 +79,7 @@ public class TorrentSelectionTest {
             onMain(() -> manager.downloadFirst(key, 0));
             try { waitFor(() -> !h.selectionPending && nativeHandle.filePriority(0) == Priority.TOP_PRIORITY); }
             catch (AssertionError error) { throw new AssertionError("priority pending=" + h.selectionPending + " checking=" + h.selectionRechecking + " state=" + h.state.getValue() + " native=" + Arrays.toString(nativeHandle.filePriorities()), error); }
+            assertEquals(Collections.singleton(0), startupPieces(manager, key));
             for (int i = 0; i < 3; i++) nativeHandle.addPiece(i, block);
             waitFor(() -> h.state.getValue() == DownloadHandle.State.FINISHED);
             onMain(() -> manager.setFilePriority(key, Collections.singletonList(0), false));
@@ -96,6 +104,17 @@ public class TorrentSelectionTest {
     }
     private static void onMain(Runnable action) {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(action);
+    }
+    private static java.util.Set<Integer> startupPieces(TorrentManager manager, String key) throws Exception {
+        java.lang.reflect.Field records = TorrentManager.class.getDeclaredField("records");
+        records.setAccessible(true);
+        Object record = ((java.util.Map<?, ?>) records.get(manager)).get(key);
+        java.lang.reflect.Field pieces = record.getClass().getDeclaredField("startupDeadlines");
+        pieces.setAccessible(true);
+        java.lang.reflect.Field executor = TorrentManager.class.getDeclaredField("io");
+        executor.setAccessible(true);
+        return ((java.util.concurrent.ExecutorService) executor.get(manager)).submit(() ->
+                new java.util.HashSet<>((java.util.Set<Integer>) pieces.get(record))).get();
     }
     private static android.view.View visiblePriority(android.view.View view) {
         if (view.getId() == com.vikas.torrentplayer.R.id.priority && view.isShown()) return view;

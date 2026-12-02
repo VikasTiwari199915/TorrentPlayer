@@ -58,6 +58,7 @@ public class DetailsInfoFragment extends Fragment {
             rebuildStats();
         });
         handle.state.observe(getViewLifecycleOwner(), s -> rebuildStats());
+        handle.uploadedBytes.observe(getViewLifecycleOwner(), bytes -> rebuildStats());
         handle.videoFile.observe(getViewLifecycleOwner(), f -> rebuildStats());
         handle.errorMessage.observe(getViewLifecycleOwner(), m -> rebuildStats());
         rebuildStats();
@@ -82,6 +83,10 @@ public class DetailsInfoFragment extends Fragment {
                 FormatUtils.humanBytes(downloadedBytes) + " of "
                         + FormatUtils.humanBytes(totalBytes));
         addStat(container, ctx, "Head + tail buffer", (p == null ? 0 : p.bufferProgress) + "%");
+        Long uploaded = handle.uploadedBytes.getValue();
+        addStat(container, ctx, getString(com.vikas.torrentplayer.R.string.download_uploaded),
+                uploaded == null ? getString(com.vikas.torrentplayer.R.string.download_stat_unavailable)
+                        : uploaded == 0 ? "0 B" : FormatUtils.humanBytes(uploaded));
         addStat(container, ctx, "Download speed",
                 p == null ? "—" : FormatUtils.humanSpeed(p.downloadSpeed));
         addStat(container, ctx, "Seeders", p == null ? "—" : String.valueOf(p.seeders));

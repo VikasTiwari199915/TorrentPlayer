@@ -40,6 +40,8 @@ public class DownloadHandle {
 
     public final MutableLiveData<State> state = new MutableLiveData<>(State.STARTING);
     public final MutableLiveData<Progress> progress;
+    /** Engine payload upload total; null until native status is available. */
+    public final MutableLiveData<Long> uploadedBytes = new MutableLiveData<>(null);
     public final MutableLiveData<File> videoFile = new MutableLiveData<>(null);
     public final MutableLiveData<String> errorMessage = new MutableLiveData<>(null);
     /** External subtitle files discovered inside the torrent payload (.srt/.vtt/.ass…). */
