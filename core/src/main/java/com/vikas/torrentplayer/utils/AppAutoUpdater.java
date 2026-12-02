@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -91,6 +92,30 @@ public final class AppAutoUpdater {
             listener.onError(new IllegalStateException("AppAutoUpdater.configure() not called"));
             return;
         }
+        // GitHub's list and latest endpoints can temporarily disagree after publishing.
+        ApiClient.github().getLatestRelease(sOwner, sRepo).enqueue(new Callback<GithubRelease>() {
+            @Override
+            public void onResponse(@NonNull Call<GithubRelease> call,
+                                   @NonNull retrofit2.Response<GithubRelease> response) {
+                if (response.isSuccessful() && response.body() != null) {
+                    checkReleaseList(context, listener, response.body());
+                } else if (response.code() == 404) {
+                    checkReleaseList(context, listener, null);
+                } else {
+                    listener.onError(new IOException("GitHub latest-release HTTP " + response.code()));
+                }
+            }
+
+            @Override
+            public void onFailure(@NonNull Call<GithubRelease> call, @NonNull Throwable t) {
+                listener.onError(t);
+            }
+        });
+    }
+
+    private static void checkReleaseList(@NonNull Context context,
+                                         @NonNull AppUpdateListener listener,
+                                         @Nullable GithubRelease latestRelease) {
         final String currentVersion = getAppVersionName(context);
         Log.i(TAG, "check: current=" + currentVersion
                 + " repo=" + sOwner + "/" + sRepo
@@ -108,8 +133,10 @@ public final class AppAutoUpdater {
                             + " for repos/" + sOwner + "/" + sRepo + "/releases"));
                     return;
                 }
-                List<GithubRelease> releases = response.body();
-                if (releases == null || releases.isEmpty()) {
+                List<GithubRelease> releases = new ArrayList<>();
+                if (response.body() != null) releases.addAll(response.body());
+                if (latestRelease != null) releases.add(latestRelease);
+                if (releases.isEmpty()) {
                     Log.i(TAG, "check: repo has no releases yet");
                     listener.onUpToDate(currentVersion);
                     return;
